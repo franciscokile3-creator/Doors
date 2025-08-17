@@ -1,0 +1,256 @@
+-- LOAD RAYFIELD UI
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Window = Rayfield:CreateWindow({
+    Name = "Doors Auto-Play",
+    LoadingTitle = "Loading Doors AI",
+    LoadingSubtitle = "By FrancisCruz",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "DoorsAutoPlay",
+        FileName = "Config"
+    },
+    Discord = { Enabled = false }
+})
+
+-- CREATE AUTO-PLAY TAB
+local AutoPlayTab = Window:CreateTab("Auto-Play", 4483362458)
+
+-- AUTO-PLAY TOGGLES
+local AutoPlayToggle = AutoPlayTab:CreateToggle({
+    Name = "Enable Auto-Play",
+    CurrentValue = false,
+    Flag = "AutoPlay",
+    Callback = function(value) getgenv().AutoPlayEnabled = value end
+})
+
+local KeyToggle = AutoPlayTab:CreateToggle({
+    Name = "Collect Keys",
+    CurrentValue = true,
+    Flag = "CollectKeys",
+    Callback = function(value) getgenv().CollectKeys = value end
+})
+
+local DoorToggle = AutoPlayTab:CreateToggle({
+    Name = "Open Doors",
+    CurrentValue = true,
+    Flag = "OpenDoors",
+    Callback = function(value) getgenv().OpenDoors = value end
+})
+
+local ThreatToggle = AutoPlayTab:CreateToggle({
+    Name = "Avoid Monsters",
+    CurrentValue = true,
+    Flag = "AvoidThreats",
+    Callback = function(value) getgenv().AvoidThreats = value end
+})
+
+local RadiusSlider = AutoPlayTab:CreateSlider({
+    Name = "Monster Detection Radius",
+    Range = {5,50},
+    Increment = 1,
+    Suffix = "studs",
+    CurrentValue = 15,
+    Flag = "DetectionRadius",
+    Callback = function(value) getgenv().ThreatRadius = value end
+})
+
+-- CREATE ESP TAB
+local ESPTab = Window:CreateTab("ESP", 4483362458)
+
+-- ESP TOGGLES
+local MonsterESPToggle = ESPTab:CreateToggle({
+    Name = "Monster ESP",
+    CurrentValue = true,
+    Flag = "MonsterESP",
+    Callback = function(value) getgenv().MonsterESP = value end
+})
+
+local ESPBoxToggle = ESPTab:CreateToggle({
+    Name = "3D Box",
+    CurrentValue = true,
+    Flag = "ESP3DBox",
+    Callback = function(value) getgenv().ESP3DBox = value end
+})
+
+local ESPTracerToggle = ESPTab:CreateToggle({
+    Name = "Tracers",
+    CurrentValue = true,
+    Flag = "ESPTracers",
+    Callback = function(value) getgenv().ESPTracers = value end
+})
+
+-- DEFAULT GLOBALS
+getgenv().AutoPlayEnabled = false
+getgenv().CollectKeys = true
+getgenv().OpenDoors = true
+getgenv().AvoidThreats = true
+getgenv().MonsterESP = true
+getgenv().ESP3DBox = true
+getgenv().ESPTracers = true
+getgenv().ThreatRadius = 15
+
+-- SERVICES
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+
+-- Smooth movement
+local function moveTo(position)
+    local char = player.Character or player.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart")
+    local distance = (hrp.Position - position).Magnitude
+    local tween = TweenService:Create(hrp, TweenInfo.new(distance/25), {CFrame = CFrame.new(position)})
+    tween:Play()
+    tween.Completed:Wait()
+end
+
+-- Active targets via blue dots
+local function getActiveTargets(folder)
+    local activeTargets = {}
+    for _, item in pairs(folder:GetChildren()) do
+        if item:FindFirstChild("Indicator") and item.Indicator.Visible then
+            table.insert(activeTargets, item)
+        end
+    end
+    return activeTargets
+end
+
+-- Detect monsters
+local function detectMonsters(radius)
+    local char = player.Character or player.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart")
+    local threats = {}
+    local entitiesFolder = ReplicatedStorage:FindFirstChild("Entities")
+    if entitiesFolder then
+        for _, monster in pairs(entitiesFolder:GetChildren()) do
+            local part = monster:FindFirstChild("HumanoidRootPart") or monster:FindFirstChildWhichIsA("BasePart")
+            if part and (part.Position - hrp.Position).Magnitude < radius then
+                table.insert(threats, part.Position)
+            end
+        end
+    end
+    return threats
+end
+
+-- Avoid monsters
+local function avoidMonsters(threats)
+    local char = player.Character or player.CharacterAdded:Wait()
+    local hrp = char:WaitForChild("HumanoidRootPart")
+    if #threats == 0 then return false end
+    local moveVector = Vector3.new(0,0,0)
+    for _, pos in pairs(threats) do
+        moveVector = moveVector - (pos - hrp.Position).Unit
+    end
+    local targetPos = hrp.Position + (moveVector.Unit * 10)
+    moveTo(targetPos)
+    return true
+end
+
+-- ESP helpers
+local function createBillboard(part)
+    if not part:FindFirstChild("ESPBillboard") then
+        local gui = Instance.new("BillboardGui")
+        gui.Name = "ESPBillboard"
+        gui.Size = UDim2.new(0,100,0,50)
+        gui.Adornee = part
+        gui.AlwaysOnTop = true
+        local frame = Instance.new("Frame", gui)
+        frame.Size = UDim2.new(1,0,1,0)
+        frame.BackgroundTransparency = 0.5
+        frame.BackgroundColor3 = Color3.fromRGB(255,0,0)
+        gui.Parent = part
+    end
+end
+
+local function removeESP(part)
+    if part:FindFirstChild("ESPBillboard") then part.ESPBillboard:Destroy() end
+    if part:FindFirstChild("ESPBox") then part.ESPBox:Destroy() end
+    if part:FindFirstChild("ESPLine") then part.ESPLine:Destroy() end
+end
+
+-- Monster ESP loop
+spawn(function()
+    RunService.RenderStepped:Connect(function()
+        if getgenv().MonsterESP then
+            local entitiesFolder = ReplicatedStorage:FindFirstChild("Entities")
+            if entitiesFolder then
+                for _, monster in pairs(entitiesFolder:GetChildren()) do
+                    local part = monster:FindFirstChild("HumanoidRootPart") or monster:FindFirstChildWhichIsA("BasePart")
+                    if part then
+                        createBillboard(part)
+                        if getgenv().ESP3DBox and not part:FindFirstChild("ESPBox") then
+                            local box = Instance.new("BoxHandleAdornment")
+                            box.Name = "ESPBox"
+                            box.Adornee = part
+                            box.Color3 = Color3.fromRGB(0,0,255)
+                            box.Transparency = 0.5
+                            box.Size = part.Size + Vector3.new(1,1,1)
+                            box.AlwaysOnTop = true
+                            box.Parent = part
+                        end
+                        if getgenv().ESPTracers and not part:FindFirstChild("ESPLine") then
+                            local line = Instance.new("Beam")
+                            line.Name = "ESPLine"
+                            local attachment0 = Instance.new("Attachment", player.Character:WaitForChild("HumanoidRootPart"))
+                            local attachment1 = Instance.new("Attachment", part)
+                            line.Attachment0 = attachment0
+                            line.Attachment1 = attachment1
+                            line.FaceCamera = true
+                            line.Width0 = 0.05
+                            line.Width1 = 0.05
+                            line.Color = ColorSequence.new(Color3.fromRGB(0,0,255))
+                            line.Parent = part
+                        end
+                    end
+                end
+            end
+        else
+            local entitiesFolder = ReplicatedStorage:FindFirstChild("Entities")
+            if entitiesFolder then
+                for _, monster in pairs(entitiesFolder:GetChildren()) do
+                    local part = monster:FindFirstChild("HumanoidRootPart") or monster:FindFirstChildWhichIsA("BasePart")
+                    if part then
+                        removeESP(part)
+                    end
+                end
+            end
+        end
+    end)
+end)
+
+-- Auto-play loop
+spawn(function()
+    while true do
+        wait(0.1)
+        if getgenv().AutoPlayEnabled then
+            if getgenv().AvoidThreats then
+                local threats = detectMonsters(getgenv().ThreatRadius)
+                if avoidMonsters(threats) then
+                    wait(0.3)
+                    continue
+                end
+            end
+
+            local keysFolder = ReplicatedStorage:FindFirstChild("Keys")
+            local doorsFolder = ReplicatedStorage:FindFirstChild("Doors")
+            local eventsFolder = ReplicatedStorage:FindFirstChild("Events")
+
+            if eventsFolder then
+                if getgenv().CollectKeys and keysFolder and eventsFolder:FindFirstChild("PickupKey") then
+                    local activeKeys = getActiveTargets(keysFolder)
+                    for _, key in pairs(activeKeys) do
+                        if key:IsA("BasePart") then
+                            moveTo(key.Position)
+                            eventsFolder.PickupKey:FireServer(key)
+                            wait(0.5)
+                        end
+                    end
+                end
+
+                if getgenv().OpenDoors and doorsFolder and eventsFolder:FindFirstChild("OpenDoor") then
+                    local activeDoors = getActiveTargets(doorsFolder)
+                    for _, door in pairs(activeDoors) do
+                        if
